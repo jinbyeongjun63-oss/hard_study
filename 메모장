@@ -38,3 +38,22 @@ s1 = StudentCreate("name":"철수","score":100)
 다른 코드들을 통해 추가하고 나면 기존 값은 초기화되어 사라지는 게 아니라 그대로 유지
 새로운 학생 객체를 만들면 그 객체에 새로운 값이 저장.
 
+
+# 11.26
+#my sql 외래키, 참조
+alter table students
+add constraint fk_department #제약조건 추가 및 그거의 이름
+foreign key(department_id)
+references department(id)
+students의 department_id 컬럼을 foreign키로 지정하고, departments 테이블의 id 컬럼을 참조한다.
+따라서 외래키를 입력할 때 참조에 있는 값이 아니면 외래 키 제약 조건 위반으로 오류 발생,.
+foreign key는 단순히 두 테이블을 연결하기 위한 표시가 아니라,
+존재하지 않는 데이터를 참조하지 못하도록 mysql이 강제하는 규칙
+
+또한 a가 b 테이블의 컬럼을 참조할 때, 원본(b)에서 참조된 행을 삭제할 경우. (references 밑에 추가)
+ON DELETE + SET NULL(삭제된 값을 null로)
+          + cascade(소속 학생도 함께 삭제)
+          + 기본값(restrict)
+          + no action(위와 동일)
+
+ON UPDATE + cascade 부모에서 수정하면 연결된 테이블도 다 수정됨.

@@ -17,6 +17,7 @@ cd C:\Users\telev\OneDrive\Desktop\backend\hard_study
 python -m uvicorn main:app --reload
 hard_study파일까지 들어가서 실행.
 cd hard_study
+$env:MYSQL_PASSWORD = Read-Host -MaskInput "MySQL password"
 python -m uvicorn main:app --reload
 
 

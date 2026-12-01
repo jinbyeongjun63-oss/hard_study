@@ -1,6 +1,15 @@
 from fastapi import FastAPI , HTTPException
-from pydantic import BaseModel,Field  #클라이언트가 보낸 데이터 검증.
+from pydantic import BaseModel,Field,EmailStr  #클라이언트가 보낸 데이터 검증.
 #Field는 변수에 추가적인 데이터 검증 조건을 설정할 수 있게 해주는 기능.
+
+
+#12.01 벡엔드 추가코드
+from pydantic import BaseModel
+from pwdlib import PasswordHash
+from mysql.connector import Error,IntegrityError
+
+password_hash = PasswordHash.recommended()
+
 import mysql.connector
 import os
 # 터미널에 작성하는 환경변수 변수
@@ -56,6 +65,14 @@ class StudentResponse(BaseModel):
     name: str
     score: int
     department_id: int | None
+
+
+class UserCreate(BaseModel):
+    username:str = Field(min_length=2,max_length=50)
+    password: str = Field(min_length=8,max_length=128)
+    email:EmailStr = Field(max_length=100)
+
+
 #get → HTTP의 GET 요청을 처리
 #"/" → 요청할 URL 경로
 #해당 경로로 GET 요청이 들어오면 아래 함수를 실행하도록 등록
@@ -365,7 +382,7 @@ def get_students_by_department(department_id:int):
 
     department = cursor.fetchone()
 
-    if (department_id is None):
+    if (department is None):
         raise HTTPException(
             status_code=404,
             detail="그런 과 없습니다"
@@ -522,7 +539,7 @@ def put_student(student_id:int,data: StudentCreate): #data에 요청으로 전�
         cursor.execute("select * from departments where id = %s",(data.department_id,))
 
         department = cursor.fetchone()
-
+#처음엔 변수를 id로 뒀는데 py내장함수에 있으니까 다른 거 쓰라함.
         if ( department is None):
             raise HTTPException(
                 status_code= 400,
@@ -532,6 +549,7 @@ def put_student(student_id:int,data: StudentCreate): #data에 요청으로 전�
         cursor.execute("update students set name=%s,score=%s,department_id=%s where id = %s" \
                         ,(data.name,data.score,data.department_id, student_id))
         conn.commit()
+
         return {"id":student_id,
                 "name":data.name,
                 "score":data.score,
@@ -597,3 +615,60 @@ def delete_student(student_id:int):
         conn.close()
 
 
+
+#12.01 드디어 sql심화 탈출. 아이디랑 이메일 중복검사.
+#현재 데베에서 username,email은 unigue임(중복 불가.)
+@app.post("/register",status_code=201) #201 생성 성공
+def register(user:UserCreate):
+    conn = get_connection()
+    cursor = conn.cursor(buffered=True)
+    #buffered=True: select조회결과를 미리 가져와서 읽지 않은 결과때문에 오류가 발생하는 것을 방지.
+
+    try:
+        cursor.execute("""select id 
+                       from users  
+                       where username = %s or email= %s""",
+                       (user.username,user.email))
+
+        existing_user = cursor.fetchone()
+
+        if existing_user is not None:
+            raise HTTPException(
+                status_code=409, #기존 데이터와 충돌.
+                detail="이미 존재하는 아이디 또는 메일이 있습니다."
+            )
+
+        hashed = password_hash.hash(user.password)
+
+        cursor.execute("""insert into users(username,password_hash,email) 
+                            values(%s,%s,%s)""",
+                            (user.username,hashed,user.email))
+        conn.commit()
+
+        return {"message","회원가입 성공"}
+
+    except IntegrityError as e: #데베 무결성 제약조건 위반 오류
+        conn.rollback() #확정되지 않은 트랜잭션 취소
+
+        if e.errno == 1062: #e,errno: Mysql 오류번호/ 1062: 중복데이터 오류 번호
+            raise HTTPException(
+                status_code=409,
+                detail="이미 존재하는 아이디 또는 이메일입니다"
+            )
+
+        raise HTTPException(
+            status_code=500,
+            detail="데이터 저장 오류"
+        )
+
+    except Error:
+        conn.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="데이터베이스 오류"
+        )
+    
+    finally:
+        cursor.close()
+        conn.close()
