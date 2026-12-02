@@ -4,20 +4,35 @@ from pydantic import BaseModel,Field,EmailStr  #클라이언트가 보낸 데이
 
 
 #12.01 벡엔드 추가코드
-from pydantic import BaseModel
 from pwdlib import PasswordHash
 from mysql.connector import Error,IntegrityError
 
-password_hash = PasswordHash.recommended()
 
 import mysql.connector
-import os
+import os #os:환경변수 불러오기
 # 터미널에 작성하는 환경변수 변수
 # $env:MYSQL_PASSWORD = Read-Host -MaskInput "MySQL password"
-# 환경변수란? 운영체제의 실행 환경에 값을 저장해두고 프로그램에서 가져다 쓸 수      있도록  하는 변수.
+# 환경변수란? 운영체제의 실행 환경에 값을 저장해두고 프로그램에서 가져다 쓸 수 있도록  하는 변수.
 #웹 요청을 처리할 프로그램을 준비하는 것
 #cursor: 데베에 연결된 통로를 통해 sql을 실행하고 결과를 가져오는 작업자.
 
+
+#토큰 생성.
+import jwt
+from datetime import datetime,timedelta,timezone #timedelta:시간 간격 설정.#timezone:시간대 설정.
+
+#토큰 검증
+from fastapi import Header
+from fastapi import Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+
+#os.environ(환경변수를 조회하고 관리하는 객체) 붙인 이유는 비밀키를 소스 코드 외부에 보관하기 위해.
+SECRET_KEY = os.environ["JWT_SECRET_KEY"] #JWT_SECRET_KEY:환경변수 이름
+#터미널을 통해 내가 시크릿 키 값을 정할 수 있음.
+#근데 보안을 위해 '등록방법'에 있는 코드를 터미널에 입력 후 무작위로 문자열 생성.
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 30
 # 상태   코드의미	사용 상황
 # 200	OK	       요청 성공
 # 201	Created	   새로운 데이터 생성 성공
@@ -72,6 +87,60 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=8,max_length=128)
     email:EmailStr = Field(max_length=100)
 
+class UserLogin(BaseModel):
+    username: str
+    password: str
+
+
+
+#토큰 생성 함수
+def create_access_token(data:dict):
+    to_encode = data.copy() #딕셔너리 복사(원본데이터 유지를 위해)
+
+
+    #           현재시간 UTC시간,            30분이란 간격
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes = ACCESS_TOKEN_EXPIRE_MINUTES
+    )
+
+    to_encode.update({"exp": expire}) #payload에 만료시간 추가
+
+    #jwt생성, to_encode: payload에 들어갈 데이터.
+    # header 자동 생성후 인코딩.,payload(to_encode) 인코딩.
+    # 직접 설정하는 것:payload,secret_key,algoruthm.
+    encoded_jwt = jwt.encode(to_encode,SECRET_KEY,algorithm=ALGORITHM)
+
+    return encoded_jwt
+
+#인증
+def verify_access_token(token:str):
+    try:
+        #decode():jwt를 검증하고 payload 딕셔너리 반환or실패(401).
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM], #허용한 알고리즘을 리스트로 전달하기 때문에 algorithms 사용.
+            options = {"require":["exp","sub"]} #jwt를 검증할 때,payload에 반드시 존재해야하는 항목을 지정하는 옵션.
+            #require:반드시 존재해야하는 claim(요소) 지정
+            #sub:토큰의 주체(이 프로젝트에서는 회원 id)
+            #options: jwt 검증 관련 설정.
+            #단순히 항목의 존재 여부를 검사. exp나 sub 둘중 하나만 없어도 실패 처리 함.
+        )
+
+        return payload
+
+
+    except jwt.ExpiredSignatureError: #토큰이 만료시간 지났을 때.(구체적 예외 처리)
+        raise HTTPException(
+            status_code= 401,
+            detail="토큰이 만료되었습니다"
+        )
+
+    except jwt.InvalidTokenError: #서명이 일치하지 않거나 토큰 형식이 잘못되는 등.
+        raise HTTPException(
+            status_code=401,
+            detail="유효하지 않은 토큰입니다."
+        )
 
 #get → HTTP의 GET 요청을 처리
 #"/" → 요청할 URL 경로
@@ -616,10 +685,21 @@ def delete_student(student_id:int):
 
 
 
+
+
+
+
+
+
+
+
 #12.01 드디어 sql심화 탈출. 아이디랑 이메일 중복검사.
 #현재 데베에서 username,email은 unigue임(중복 불가.)
+
+password_hash = PasswordHash.recommended()
+
 @app.post("/register",status_code=201) #201 생성 성공
-def register(user:UserCreate):
+def register(user:UserCreate): #usercreate를 만족시키지 못하는 값이 들어오면 422 출력.
     conn = get_connection()
     cursor = conn.cursor(buffered=True)
     #buffered=True: select조회결과를 미리 가져와서 읽지 않은 결과때문에 오류가 발생하는 것을 방지.
@@ -647,21 +727,29 @@ def register(user:UserCreate):
 
         return {"message","회원가입 성공"}
 
+
+
+    # 예외 처리의 핵심!!! 구체적인 예외부터 처리하고,포괄적인 예외는 나중에 처리.
+    #db문제 중 무결성 제약조건 위반부터 다루기.
+    #구체적인 예외부터 처리
     except IntegrityError as e: #데베 무결성 제약조건 위반 오류
+        #데베에 설정된 데이터의 규칙을 어겼을 때 발생하는 오류(integrityerror)
+        # as e: 발생한 예외 객체를 e라는 변수에 담기 위해서.
         conn.rollback() #확정되지 않은 트랜잭션 취소
 
         if e.errno == 1062: #e,errno: Mysql 오류번호/ 1062: 중복데이터 오류 번호
-            raise HTTPException(
+            raise HTTPException( #unigue를 어김.
                 status_code=409,
                 detail="이미 존재하는 아이디 또는 이메일입니다"
             )
-
+        # 그 외 무결성 제약조건 위반.
         raise HTTPException(
             status_code=500,
             detail="데이터 저장 오류"
         )
 
-    except Error:
+    #포괄적인 예외 처리
+    except Error: 
         conn.rollback()
 
         raise HTTPException(
@@ -672,3 +760,82 @@ def register(user:UserCreate):
     finally:
         cursor.close()
         conn.close()
+
+
+#12.02 로그인
+@app.post("/login")
+def login(user:UserLogin):
+    conn = get_connection()
+    cursor = conn.cursor(dictionary= True)
+    # dictionary = True 하면 해시된 비번에 접근할 때, db_user["password_hash"]로 접근.
+
+    try:
+        #회원정보 조회
+        cursor.execute("""SELECT id,username,password_hash,role
+                        from users
+                        where username = %s""",(user.username,))
+        db_user = cursor.fetchone()
+
+        if db_user is None: #id가 틀렸을 때
+            raise HTTPException(
+                status_code= 401,
+                detail= "아이디 또는 비번이 옳지 않습니다."
+            )
+
+        # 비번 검증
+        # 존재한다면 if not True = if false(실행 x)
+        if not password_hash.verify(user.password,db_user["password_hash"]):
+            raise HTTPException(
+                status_code=401,
+                detail="아이디 또는 비번이 옳지 않습니다."
+            )
+        access_token = create_access_token( #이 함수에 들어가면 자동으로 jwt생성. 거기서 header도 자동 생성.
+            data = {
+                #jwt에 따르면 sub안의 값은 문자열이여야해서 str로 자료형 변경.
+                #회원이 아이디를 변경할 수 있으므로 항상 고정인 id를 sub으로 설정.
+                "sub": str(db_user["id"]), #회원의 고유 ID
+                "username":db_user["username"], #회원의 아이디, username은 sql에서 varchar로 선언했기 때문에 str안붙여도 됌.
+                "role": db_user["role"]
+            }
+        )
+        # 로그인성공.
+        return {"message":"로그인 성공",
+                "access_token": access_token,
+                "token_type":"bearer", #이후 api요청에서 토큰 전달할 때 사용하는 인증방식.
+                "id": db_user["id"],
+                "username":db_user["username"],
+                "role":db_user["role"]}
+ 
+    # 아이디나 비밀번호 불일치가 아닌 mysql 데베 관련 오류 처리.
+    # ex) sql문법 오류,존재하지 않는 테이블or컬럼 조회,sql실행중 db연결 끊김.
+    # error자체가 mysql.connector()에서 가져온 예외 클래스.
+    except Error:
+        raise HTTPException(
+            status_code=500,
+            detail="database error"
+        )
+    
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# 인증방식과 토큰을 자동 분리.(요청에서 Bearer 인증정보를 추출.)
+security = HTTPBearer()
+
+
+#아직 프론트엔드가 없어서 위에서 return받은 토큰을 내가 직접 swagger에 넣었음.
+#결국 토큰 발급 함수와 검증 함수의 조건이 서로 일치하도록 설계해야 하는 거야.
+#jwt 검증 확인용 api
+@app.get("/verify")
+def verify_token(credentials:HTTPAuthorizationCredentials = Depends(security)): #http요청의 header에서 autorization 값 가져오기.
+    token = credentials.credentials #실제 토큰 문자열(jwt)만 가져온다.
+    #원본은 Bearer jwt~~~~ 이렇게 돼있음.
+
+    #httpbearer가 추출한 실제 jwt 문자열.
+    payload = verify_access_token(token)
+
+    return {
+        "message": "토큰 검증 성공",
+        "payload": payload
+    }
