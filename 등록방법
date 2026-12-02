@@ -5,7 +5,7 @@ add는 새로 생성하거나 수정하거나 삭제한 내용을 Git에 등록�
 cd hard_study
 git status
 git add .
-git commit -m "12_01 Update study"
+git commit -m "12_02 Update study"
 git push origin main
 
 
@@ -21,6 +21,9 @@ cd hard_study
 $env:MYSQL_PASSWORD = Read-Host -MaskInput "MySQL password"
 python -m uvicorn main:app --reload
 
+
+###############무작위 비밀키 환경변수 만들기 코드#################
+python -c "import secrets; print(secrets.token_hex(32))"
 
 ################ fastAPI와 MySQL 연결방법###################(하나씩)
 cd C:\Users\telev\OneDrive\Desktop\backend\hard_study
