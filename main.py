@@ -112,6 +112,10 @@ def create_access_token(data:dict):
 
     return encoded_jwt
 
+
+# 인증방식과 토큰을 자동 분리.(요청에서 Bearer 인증정보를 추출.)
+security = HTTPBearer()
+
 #인증
 def verify_access_token(token:str):
     try:
@@ -141,6 +145,26 @@ def verify_access_token(token:str):
             status_code=401,
             detail="유효하지 않은 토큰입니다."
         )
+
+def get_current_user(
+        credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    token = credentials.credentials
+    payload = verify_access_token(token)
+
+    return payload
+
+
+def require_admin(
+        current_user:dict = Depends(get_current_user)
+):
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=403, #403: 접근 권한 부족
+            detail="관리자 권한이 필요합니다."
+        )
+    return current_user
+
 
 #get → HTTP의 GET 요청을 처리
 #"/" → 요청할 URL 경로
@@ -426,8 +450,33 @@ def db_test():
 
     return {"message": "MySQL 연결 성공"}
 
+
+
+@app.get("/students")
+def get_student(min_score: int =0,max_score: int = 100, 
+                current_user: dict = Depends(get_current_user)):
+    conn = get_connection()
+    cursor = conn.cursor(dictionary= True)
+
+    try:
+        cursor.execute("select * from students where score between %s and %s",(min_score,max_score))
+
+        students = cursor.fetchall()
+
+        return students
+    except Error:
+        raise HTTPException(
+            status_code= 500,
+            detail= "데베오류"
+        )
+    finally:
+        cursor.close()
+        conn.close()
+
+
+
 @app.get("/students/departments")
-def get_students_departments():
+def get_students_departments(current_user: dict = Depends(get_current_user)):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
@@ -443,7 +492,7 @@ def get_students_departments():
 
 
 @app.get("/students/department")
-def get_students_by_department(department_id:int):
+def get_students_by_department(department_id:int,current_user: dict = Depends(get_current_user)):
     conn = get_connection()
     cursor = conn.cursor(dictionary= True)
 
@@ -474,7 +523,7 @@ def get_students_by_department(department_id:int):
 
 
 @app.get("/students/count")
-def get_student_count():
+def get_student_count(current_user: dict = Depends(get_current_user)):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
 
@@ -505,32 +554,13 @@ def get_student_count():
 
 
 
-@app.get("/students")
-def get_student(min_score:int=0, max_score:int =100):
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    
-    if (min_score> max_score):
-        raise HTTPException(
-            status_code=404,
-            detail="min>max"
-        )
-    try:
-        cursor.execute("select * from students where score>=%s and score<=%s",
-                       (min_score,max_score))
-        
-        result = cursor.fetchall()
-        
-        return {"message":result}
-    finally:
-        cursor.close()
-        conn.close()
+
 
 
 
 #try-finally 구조.
 @app.get("/students/{student_id}")
-def get_student(student_id:int):
+def get_student(student_id:int,get_current_user:dict=Depends(get_current_user)):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
 
@@ -555,7 +585,7 @@ def get_student(student_id:int):
 
 
 @app.post("/students",status_code=201,response_model=StudentResponse)
-def post_student(data:StudentCreate):
+def post_student(data:StudentCreate,current_user:dict = Depends(require_admin)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -590,7 +620,7 @@ def post_student(data:StudentCreate):
 
 
 @app.put("/students/{student_id}")
-def put_student(student_id:int,data: StudentCreate): #data에 요청으로 전달된 학생 정보가 들어감.
+def put_student(student_id:int,data: StudentCreate,current_user:dict = Depends(require_admin)): #data에 요청으로 전달된 학생 정보가 들어감.
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -631,7 +661,7 @@ def put_student(student_id:int,data: StudentCreate): #data에 요청으로 전�
 
 
 @app.patch("/students/{student_id}")
-def patch_student(student_id:int,data: StudentUpdate):
+def patch_student(student_id:int,data: StudentUpdate, current_user:dict = Depends(require_admin)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -658,8 +688,9 @@ def patch_student(student_id:int,data: StudentUpdate):
         conn.close()
 
 
+
 @app.delete("/students/{student_id}")
-def delete_student(student_id:int):
+def delete_student(student_id:int, current_student:dict = Depends(require_admin)):
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -699,7 +730,7 @@ def delete_student(student_id:int):
 password_hash = PasswordHash.recommended()
 
 @app.post("/register",status_code=201) #201 생성 성공
-def register(user:UserCreate): #usercreate를 만족시키지 못하는 값이 들어오면 422 출력.
+def register(user:UserCreate,current_user: dict = Depends(require_admin)): #usercreate를 만족시키지 못하는 값이 들어오면 422 출력.
     conn = get_connection()
     cursor = conn.cursor(buffered=True)
     #buffered=True: select조회결과를 미리 가져와서 읽지 않은 결과때문에 오류가 발생하는 것을 방지.
@@ -820,22 +851,28 @@ def login(user:UserLogin):
         conn.close()
 
 
-# 인증방식과 토큰을 자동 분리.(요청에서 Bearer 인증정보를 추출.)
-security = HTTPBearer()
+
 
 
 #아직 프론트엔드가 없어서 위에서 return받은 토큰을 내가 직접 swagger에 넣었음.
 #결국 토큰 발급 함수와 검증 함수의 조건이 서로 일치하도록 설계해야 하는 거야.
 #jwt 검증 확인용 api
 @app.get("/verify")
-def verify_token(credentials:HTTPAuthorizationCredentials = Depends(security)): #http요청의 header에서 autorization 값 가져오기.
-    token = credentials.credentials #실제 토큰 문자열(jwt)만 가져온다.
-    #원본은 Bearer jwt~~~~ 이렇게 돼있음.
+def verify_token(current_user: dict = Depends(get_current_user)): #http요청의 header에서 autorization 값 가져오기.
+    #HTTPAuthorizationCredentials: baseModel을 상속받는 클래스임. 그 안에 credentials:str가 있음.(여기에 jwt문자열 저장)
+    # token = credentials.credentials #실제 토큰 문자열(jwt)만 가져온다.:토큰 추출
+    # #앞의 credentials:객체를 저장하고 있는 변수
+    # #뒤의 credentials:객체 내부의 속성
+    # #원본은 Bearer jwt~~~~ 이렇게 돼있음.
 
-    #httpbearer가 추출한 실제 jwt 문자열.
-    payload = verify_access_token(token)
+    # #httpbearer가 추출한 실제 jwt 문자열.
+    # payload = verify_access_token(token)
 
     return {
         "message": "토큰 검증 성공",
-        "payload": payload
+        "payload": current_user
     }
+
+# 만약 클라이언트가 만료된 jwt를 줬다면 Denends(get_curren_user)은 오류가 날 것이고,
+# 함수 verify_token은 실행되지 않고 201오류를 반환한다.
+# 이것이 depends()를 통해 api접근을 제한할 수 있는 핵심 원리.
