@@ -5,7 +5,7 @@ add는 새로 생성하거나 수정하거나 삭제한 내용을 Git에 등록�
 cd hard_study
 git status
 git add .
-git commit -m "12_02 Update study"
+git commit -m "12_16 Update study"
 git push origin main
 
 

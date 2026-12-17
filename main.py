@@ -146,6 +146,7 @@ def verify_access_token(token:str):
             detail="유효하지 않은 토큰입니다."
         )
 
+
 def get_current_user(
         credentials: HTTPAuthorizationCredentials = Depends(security)
 ):
@@ -730,7 +731,7 @@ def delete_student(student_id:int, current_student:dict = Depends(require_admin)
 password_hash = PasswordHash.recommended()
 
 @app.post("/register",status_code=201) #201 생성 성공
-def register(user:UserCreate,current_user: dict = Depends(require_admin)): #usercreate를 만족시키지 못하는 값이 들어오면 422 출력.
+def register(user:UserCreate): #usercreate를 만족시키지 못하는 값이 들어오면 422 출력.
     conn = get_connection()
     cursor = conn.cursor(buffered=True)
     #buffered=True: select조회결과를 미리 가져와서 읽지 않은 결과때문에 오류가 발생하는 것을 방지.
@@ -823,7 +824,7 @@ def login(user:UserLogin):
         access_token = create_access_token( #이 함수에 들어가면 자동으로 jwt생성. 거기서 header도 자동 생성.
             data = {
                 #jwt에 따르면 sub안의 값은 문자열이여야해서 str로 자료형 변경.
-                #회원이 아이디를 변경할 수 있으므로 항상 고정인 id를 sub으로 설정.
+                #회원이 아이디를 변경할 수 있으므로 항상 고정인 id(번호)를 sub으로 설정.
                 "sub": str(db_user["id"]), #회원의 고유 ID
                 "username":db_user["username"], #회원의 아이디, username은 sql에서 varchar로 선언했기 때문에 str안붙여도 됌.
                 "role": db_user["role"]
